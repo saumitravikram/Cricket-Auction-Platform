@@ -7,6 +7,8 @@ import { useAuctionStore } from "@/store/auction";
 import { useAuthStore } from "@/store/auth";
 import { AuctionSocket } from "@/lib/ws";
 import AuctionPlayerCard from "@/components/AuctionPlayerCard";
+import { getMinBidStep, formatMoney } from "@/lib/bidSteps";
+import { PlayerProfile, toProfile } from "@/components/PlayerStats";
 
 interface TeamDetail {
   id: number;
@@ -46,13 +48,6 @@ interface CompletedSummary {
   stats: { total_players: number; sold_count: number; unsold_count: number };
 }
 
-const getMinBidStep = (currentBid: number) => {
-  if (currentBid >= 100000) return 10000;
-  if (currentBid >= 10000) return 1000;
-  if (currentBid >= 1000) return 100;
-  return 50;
-};
-
 export default function CaptainPage() {
   const router = useRouter();
   const { eventId } = useParams<{ eventId: string }>();
@@ -64,6 +59,7 @@ export default function CaptainPage() {
   const [myTeam, setMyTeam] = useState<TeamDetail | null>(null);
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
   const [playerPhotos, setPlayerPhotos] = useState<Record<number, string>>({});
+  const [playerProfiles, setPlayerProfiles] = useState<Record<number, PlayerProfile>>({});
   const [isLoadingPlayers, setIsLoadingPlayers] = useState(true);
   const [bidAmount, setBidAmount] = useState("");
   const [bidError, setBidError] = useState("");
@@ -174,12 +170,18 @@ export default function CaptainPage() {
     api.get(`/auction/events/${eid}/players-info`).then(({ data }) => {
       const nameMap: Record<number, string> = {};
       const photoMap: Record<number, string> = {};
-      data.forEach((row: { player_id: number; name: string; profile_photo?: string }) => {
+      const profileMap: Record<number, PlayerProfile> = {};
+      data.forEach((row: {
+        player_id: number; name: string; profile_photo?: string;
+        matches_played?: number; runs_scored?: number; wickets_taken?: number; speciality?: string | null;
+      }) => {
         nameMap[row.player_id] = row.name;
         if (row.profile_photo) photoMap[row.player_id] = row.profile_photo;
+        profileMap[row.player_id] = toProfile(row);
       });
       setPlayerNames(nameMap);
       setPlayerPhotos(photoMap);
+      setPlayerProfiles(profileMap);
       setIsLoadingPlayers(false);
     }).catch(() => {
       setIsLoadingPlayers(false);
@@ -315,10 +317,8 @@ export default function CaptainPage() {
   const iWonPlayer = !!activeAP && activeAP.status === "sold" && activeAP.current_bidder_id === user?.id;
 
   const quickIncrements = (() => {
-    if (effectiveBid >= 100000) return [10000, 20000, 50000];
-    if (effectiveBid >= 10000) return [1000, 2000, 5000];
-    if (effectiveBid >= 1000) return [100, 200, 500];
-    return [50, 100, 200];
+    const step = getMinBidStep(effectiveBid);
+    return [step, step * 2, step * 5];
   })();
 
   const getTeamName = (captainId: number) => {
@@ -423,51 +423,14 @@ export default function CaptainPage() {
                 currentBidderName={activeAP.current_bidder_id ? getTeamName(activeAP.current_bidder_id) : undefined}
                 timer={store.timer}
                 status={activeAP.status}
+                profile={playerProfiles[activeAP.player_id]}
               />
               {isMyBid && activeAP.status === "active" && (
                 <div className="bg-green-500/20 border border-green-500/30 rounded-xl p-4 text-center">
                   <p className="text-green-400 font-semibold">You have the highest bid!</p>
                 </div>
               )}
-              {!isResultState ? (
-                <div className="card">
-                  <label className="label">Your Bid Amount</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      className="input"
-                      value={bidAmount}
-                      onChange={(e) => {
-                        setBidAmount(e.target.value);
-                        if (bidError) setBidError("");
-                      }}
-                      placeholder="Enter amount"
-                      min={effectiveBid + minBidStep}
-                      max={maxAllowedBid}
-                      step={minBidStep}
-                      disabled={isMyBid || bidding || !activeAP}
-                    />
-                    <button className="btn-primary whitespace-nowrap" onClick={placeBid} disabled={bidDisabled}>
-                      {bidding ? "..." : "Bid"}
-                    </button>
-                  </div>
-                  {(bidError || inlineBidError) && (
-                    <p className="text-red-400 text-sm mt-2">{bidError || inlineBidError}</p>
-                  )}
-                  <div className="flex gap-2 mt-3">
-                    {quickIncrements.map((inc) => (
-                      <button
-                        key={inc}
-                        className="btn-secondary text-xs px-2 py-1"
-                        onClick={() => setBidAmount((effectiveBid + inc).toString())}
-                        disabled={isMyBid || bidding || !activeAP || (effectiveBid + inc) > maxAllowedBid}
-                      >
-                        +{inc}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
+              {isResultState && (
                 <div className={`relative overflow-hidden rounded-xl border p-5 text-center ${
                   activeAP.status === "sold"
                     ? "bg-green-500/10 border-green-500/40"
@@ -738,8 +701,15 @@ export default function CaptainPage() {
                           {(playerNames[p.player_id] || "?")[0]?.toUpperCase()}
                         </div>
                       )}
-                      <span className={`text-xs flex-1 truncate ${p.status === "unsold" ? "text-gray-500" : "text-gray-200"}`}>
-                        {playerNames[p.player_id] || `Player #${p.player_id}`}
+                      <span className="flex-1 min-w-0">
+                        <span className={`block text-xs truncate ${p.status === "unsold" ? "text-gray-500" : "text-gray-200"}`}>
+                          {playerNames[p.player_id] || `Player #${p.player_id}`}
+                        </span>
+                        {playerProfiles[p.player_id] && (
+                          <span className="block text-[10px] text-gray-500 truncate">
+                            {playerProfiles[p.player_id].speciality || "—"} · {playerProfiles[p.player_id].matches} M · {playerProfiles[p.player_id].runs} R · {playerProfiles[p.player_id].wickets} W
+                          </span>
+                        )}
                       </span>
                       <span className="flex items-center gap-1 shrink-0">
                         {p.status === "unsold" && (

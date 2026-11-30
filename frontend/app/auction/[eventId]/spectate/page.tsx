@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import api from "@/lib/api";
+import PlayerStats, { PlayerProfile, toProfile } from "@/components/PlayerStats";
 import { useAuctionStore } from "@/store/auction";
 import { AuctionSocket } from "@/lib/ws";
 import brandLogo from "@/asset/Logo Png (3).png";
@@ -36,6 +37,7 @@ export default function SpectatePage() {
   const eid = parseInt(eventId);
   const store = useAuctionStore();
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
+  const [playerProfiles, setPlayerProfiles] = useState<Record<number, PlayerProfile>>({});
   const [playerPhotos, setPlayerPhotos] = useState<Record<number, string | null>>({});
   const [lastBidInfo, setLastBidInfo] = useState<{ captain_id: number; amount: number } | null>(null);
   const [bidHistory, setBidHistory] = useState<
@@ -106,14 +108,20 @@ export default function SpectatePage() {
     api.get(`/auction/events/${eid}/players-info`).then(({ data }) => {
       const names: Record<number, string> = {};
       const photos: Record<number, string | null> = {};
+      const profiles: Record<number, PlayerProfile> = {};
       data.forEach(
-        (row: { player_id: number; name: string; profile_photo: string | null }) => {
+        (row: {
+          player_id: number; name: string; profile_photo: string | null;
+          matches_played?: number; runs_scored?: number; wickets_taken?: number; speciality?: string | null;
+        }) => {
           names[row.player_id] = row.name;
           photos[row.player_id] = row.profile_photo;
+          profiles[row.player_id] = toProfile(row);
         }
       );
       setPlayerNames(names);
       setPlayerPhotos(photos);
+      setPlayerProfiles(profiles);
     }).catch(() => {});
   }, [eid]);
 
@@ -359,14 +367,10 @@ export default function SpectatePage() {
         <div className="flex-1 flex flex-col items-center p-10 overflow-y-auto">
           {displayAP ? (
             <div className="text-center max-w-2xl w-full">
-              {/* Timer */}
-              <div className={`text-9xl font-mono font-black mb-6 ${timerColor}`}>
-                {timer.toString().padStart(2, "0")}
-              </div>
 
               {/* Player avatar + name */}
               <div className="flex flex-col items-center mb-6">
-                <div className="w-24 h-24 rounded-full bg-gray-800 overflow-hidden mb-3 flex items-center justify-center text-3xl border-2 border-gray-700">
+                <div className="w-40 h-40 md:w-56 md:h-56 rounded-full bg-gray-800 overflow-hidden mb-4 flex items-center justify-center text-6xl md:text-7xl border-4 border-amber-500/50 shadow-[0_0_40px_-10px_rgba(251,191,36,0.35)]">
                   {playerPhotos[displayAP.player_id] ? (
                     <img
                       src={playerPhotos[displayAP.player_id] as string}
@@ -381,6 +385,9 @@ export default function SpectatePage() {
                   {playerNames[displayAP.player_id] || `Player #${displayAP.player_id}`}
                 </h2>
                 <p className="text-gray-500 font-medium">Base Price: ₹{displayAP.base_price}</p>
+                <div className="w-full max-w-xl">
+                  <PlayerStats profile={playerProfiles[displayAP.player_id]} size="lg" />
+                </div>
               </div>
 
               {displayAP.status === "sold" || displayAP.status === "unsold" ? (
@@ -417,7 +424,7 @@ export default function SpectatePage() {
                   <p className="text-7xl font-extrabold text-amber-400">
                     ₹{displayAP.current_bid > 0 ? displayAP.current_bid : displayAP.base_price}
                   </p>
-                  {lastBidInfo && (
+                  {lastBidInfo && lastBidInfo.captain_id && (
                     <p className="text-xl text-gray-300 mt-3">
                       by <span className="font-bold text-white bg-gray-800 px-3 py-1 rounded-lg ml-2">{getTeamName(lastBidInfo.captain_id)}</span>
                     </p>
@@ -439,7 +446,7 @@ export default function SpectatePage() {
                     <div className="mt-3 max-h-40 overflow-y-auto text-xs bg-gray-900 border border-gray-800 rounded-xl p-3 space-y-1.5">
                       {currentPlayerBidHistory.map((b) => (
                         <div key={b.id} className="flex justify-between items-center py-1 border-b border-gray-800 last:border-0">
-                          <span className="text-gray-300 truncate max-w-[55%]">{getTeamName(b.captain_id)}</span>
+                          <span className="text-gray-300 truncate max-w-[55%]">{b.captain_id ? getTeamName(b.captain_id) : "Raised"}</span>
                           <span className="text-amber-300 font-medium">₹{b.amount}</span>
                           <span className="text-gray-500 text-[10px]">{b.time}</span>
                         </div>

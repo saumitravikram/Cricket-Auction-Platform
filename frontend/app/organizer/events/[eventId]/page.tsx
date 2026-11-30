@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import api from "@/lib/api";
 import UserSearchInvite from "@/components/UserSearchInvite";
+import { BidBracket, DEFAULT_BRACKETS, LAKH, formatMoney } from "@/lib/bidSteps";
 
 interface User {
   id: number;
@@ -42,6 +43,7 @@ interface EventDetail {
   team_budget: number;
   team_max_players: number;
   player_base_price: number;
+  bid_increments?: BidBracket[] | null;
   logo: string | null;
 }
 
@@ -643,6 +645,9 @@ export default function OrganizerEventDetailPage() {
   const [markingReady, setMarkingReady] = useState(false);
   const [scheduleInput, setScheduleInput] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
+  // Bid jump brackets, edited in lakhs. null = event uses the built-in default.
+  const [brackets, setBrackets] = useState<{ from: string; step: string }[] | null>(null);
+  const [savingBrackets, setSavingBrackets] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
   const showToast = (type: "ok" | "err", text: string) => {
@@ -666,6 +671,12 @@ export default function OrganizerEventDetailPage() {
         max_players: evRes.data.team_max_players?.toString() || "15",
         base_price: evRes.data.player_base_price?.toString() || "100",
       });
+      const bi: BidBracket[] | null | undefined = evRes.data.bid_increments;
+      setBrackets(
+        bi && bi.length
+          ? bi.map((b) => ({ from: String(b.from / LAKH), step: String(b.step / LAKH) }))
+          : null
+      );
     }
     setEligiblePlayers(eligible.data);
     setAuctionPlayers(aPlayers.data);
@@ -783,6 +794,32 @@ export default function OrganizerEventDetailPage() {
       showToast("err", msg || "Failed to update settings");
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const saveBrackets = async (reset = false) => {
+    setSavingBrackets(true);
+    try {
+      const rows = reset || !brackets ? [] : brackets;
+      const payload = {
+        brackets: rows.map((r) => ({
+          from: Math.round(parseFloat(r.from) * LAKH),
+          step: Math.round(parseFloat(r.step) * LAKH),
+        })),
+      };
+      if (payload.brackets.some((b) => !Number.isFinite(b.from) || !Number.isFinite(b.step) || b.step <= 0 || b.from < 0)) {
+        showToast("err", "Every bracket needs a starting amount and a jump greater than 0");
+        return;
+      }
+      const { data } = await api.patch(`/organizer/events/${eid}/bid-increments`, payload);
+      setEvent(data);
+      await fetchAll();
+      showToast("ok", reset ? "Bid jumps reset to default" : "Bid jumps saved");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      showToast("err", msg || "Failed to save bid jumps");
+    } finally {
+      setSavingBrackets(false);
     }
   };
 
@@ -1185,6 +1222,109 @@ export default function OrganizerEventDetailPage() {
                       Unpublish the event to adjust settings.
                     </p>
                   )}
+
+                  {/* Bid jumps per money bracket */}
+                  <div className="mt-6 pt-6 border-t border-gray-800 space-y-3">
+                    <div>
+                      <label className="label text-gray-300 mb-1 block">Bid Jumps (per money bracket)</label>
+                      <p className="text-xs text-gray-500">
+                        How much each raise adds, based on the current bid. Amounts in lakh (100 lakh = 1 crore).
+                        Can be changed until the event is completed.
+                      </p>
+                    </div>
+                    {brackets === null ? (
+                      <div className="flex items-center gap-3">
+                        <p className="text-sm text-gray-400">
+                          Using default: 10 L jump up to 1 Cr, then +10 L per crore (20 L from 1 Cr, 30 L from 2 Cr, ...).
+                        </p>
+                        <button
+                          type="button"
+                          className="btn-secondary text-sm"
+                          disabled={event?.status === "completed"}
+                          onClick={() =>
+                            setBrackets(DEFAULT_BRACKETS.map((b) => ({ from: String(b.from / LAKH), step: String(b.step / LAKH) })))
+                          }
+                        >
+                          Customize
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 text-[11px] text-gray-500 uppercase">
+                          <span>When bid is at least (lakh)</span>
+                          <span>Jump by (lakh)</span>
+                          <span />
+                        </div>
+                        {brackets.map((row, i) => (
+                          <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                            <input
+                              className="input"
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={row.from}
+                              onChange={(e) =>
+                                setBrackets(brackets.map((r, j) => (j === i ? { ...r, from: e.target.value } : r)))
+                              }
+                            />
+                            <input
+                              className="input"
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={row.step}
+                              onChange={(e) =>
+                                setBrackets(brackets.map((r, j) => (j === i ? { ...r, step: e.target.value } : r)))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="text-gray-500 hover:text-red-400 px-2"
+                              title="Remove bracket"
+                              onClick={() => setBrackets(brackets.filter((_, j) => j !== i))}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                        <p className="text-[11px] text-gray-500">
+                          {brackets
+                            .filter((r) => r.from !== "" && r.step !== "")
+                            .sort((a, b) => parseFloat(a.from) - parseFloat(b.from))
+                            .map((r) => `from ₹${formatMoney(parseFloat(r.from) * LAKH)}: +₹${formatMoney(parseFloat(r.step) * LAKH)}`)
+                            .join(" · ")}
+                        </p>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            className="btn-secondary text-sm"
+                            onClick={() => setBrackets([...brackets, { from: "", step: "" }])}
+                          >
+                            + Add bracket
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary text-sm"
+                            disabled={savingBrackets || event?.status === "completed"}
+                            onClick={() => saveBrackets(false)}
+                          >
+                            {savingBrackets ? "Saving..." : "Save Bid Jumps"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary text-sm"
+                            disabled={savingBrackets || event?.status === "completed"}
+                            onClick={() => {
+                              setBrackets(null);
+                              saveBrackets(true);
+                            }}
+                          >
+                            Reset to default
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

@@ -7,6 +7,8 @@ import { useAuctionStore, PlayerState } from "@/store/auction";
 import { AuctionSocket } from "@/lib/ws";
 import AuctionPlayerCard from "@/components/AuctionPlayerCard";
 import TeamSummary from "@/components/TeamSummary";
+import { getMinBidStep, formatMoney, BidBracket } from "@/lib/bidSteps";
+import { PlayerProfile, toProfile } from "@/components/PlayerStats";
 
 export default function AuctioneerPage() {
   const router = useRouter();
@@ -20,6 +22,8 @@ export default function AuctioneerPage() {
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
   const [playerPhotos, setPlayerPhotos] = useState<Record<number, string>>({});
+  const [playerProfiles, setPlayerProfiles] = useState<Record<number, PlayerProfile>>({});
+  const [bidBrackets, setBidBrackets] = useState<BidBracket[] | null>(null);
   const [teamRosters, setTeamRosters] = useState<Record<number, { player_id: number; sold_price: number }[]>>({});
   const [viewerCount, setViewerCount] = useState<number>(0);
 
@@ -69,7 +73,8 @@ export default function AuctioneerPage() {
           api.get(`/auction/events/${eid}`),
         ]);
         const me = meRes.data as { id: number; roles: string[] };
-        const event = eventRes.data as { auctioneer_id: number | null };
+        const event = eventRes.data as { auctioneer_id: number | null; bid_increments?: BidBracket[] | null };
+        setBidBrackets(event.bid_increments ?? null);
 
         const isAuctioneerRole = (me.roles || []).includes("auctioneer");
         const isAssignedAuctioneer = event.auctioneer_id === me.id;
@@ -131,21 +136,27 @@ export default function AuctioneerPage() {
       const { data } = await api.get(`/auction/events/${eid}/players-info`).catch(() => ({ data: [] }));
       const nameMap: Record<number, string> = {};
       const photoMap: Record<number, string> = {};
-      data.forEach((row: { player_id: number; name: string; profile_photo?: string }) => { 
-        nameMap[row.player_id] = row.name; 
+      const profileMap: Record<number, PlayerProfile> = {};
+      data.forEach((row: {
+        player_id: number; name: string; profile_photo?: string;
+        matches_played?: number; runs_scored?: number; wickets_taken?: number; speciality?: string | null;
+      }) => {
+        nameMap[row.player_id] = row.name;
         if (row.profile_photo) {
           photoMap[row.player_id] = row.profile_photo;
         }
+        profileMap[row.player_id] = toProfile(row);
       });
       setPlayerNames(nameMap);
       setPlayerPhotos(photoMap);
+      setPlayerProfiles(profileMap);
     };
     fetchNames();
   }, [eid]);
 
   const activeAP = store.players.find((p) => p.id === store.activePlayerId);
   const displayActiveAP = activeAP?.status === "active" ? activeAP : null;
-  const isTimerRunning = status === "active" && !!displayActiveAP && store.timer > 0;
+  const isTimerRunning = false; // timer flow removed
   const captainIds = new Set(
     store.teams
       .map((t) => t.captain_id)
@@ -184,23 +195,44 @@ export default function AuctioneerPage() {
     api.post(`/auction/events/${eid}/next-player`, { player_id: playerId || null }).catch((e) =>
       alert(e.response?.data?.detail || "Error")
     );
-  const hammer = async () => {
+  const hammer = () => {
     if (!displayActiveAP) return;
-    const isMidTimer = store.timer > 0 && store.timer < 60;
-    if (isMidTimer) {
-      const ok = confirm("Timer is still running. Hammer now?");
-      if (!ok) {
-        // Native confirm blocks the UI thread; force-refresh to avoid stale timer UI.
-        await syncState();
-        return;
-      }
-    }
+    setHammerOpen(true);
+  };
+  const confirmHammer = async (captainId: number | null) => {
+    if (captainId === null && !confirm("Mark this player UNSOLD?")) return;
     try {
-      await api.post(`/auction/events/${eid}/hammer`);
+      await api.post(`/auction/events/${eid}/hammer`, { captain_id: captainId });
+      setHammerOpen(false);
       await syncState();
     } catch (e: any) {
       alert(e.response?.data?.detail || "Error");
       await syncState();
+    }
+  };
+
+  const [bidding, setBidding] = useState(false);
+  const [hammerOpen, setHammerOpen] = useState(false);
+  const currentBid = displayActiveAP ? displayActiveAP.current_bid || displayActiveAP.base_price : 0;
+  const step = getMinBidStep(currentBid, bidBrackets);
+  const undoRaise = async () => {
+    setBidding(true);
+    try {
+      await api.post(`/auction/events/${eid}/undo-raise`);
+    } catch (e: any) {
+      alert(e.response?.data?.detail || "Undo failed");
+    } finally {
+      setBidding(false);
+    }
+  };
+  const raiseBid = async () => {
+    setBidding(true);
+    try {
+      await api.post(`/auction/events/${eid}/raise-bid`);
+    } catch (e: any) {
+      alert(e.response?.data?.detail || "Raise failed");
+    } finally {
+      setBidding(false);
     }
   };
 
@@ -326,6 +358,7 @@ export default function AuctioneerPage() {
                 }
                 timer={store.timer}
                 status={displayActiveAP.status}
+                profile={playerProfiles[displayActiveAP.player_id]}
               />
             ) : (
               <div className="card text-center py-16 text-gray-500">
@@ -333,6 +366,74 @@ export default function AuctioneerPage() {
                   <p>Click &ldquo;Random Next&rdquo; or select a player below to start bidding.</p>
                 ) : (
                   <p>Auction not started yet.</p>
+                )}
+              </div>
+            )}
+
+            {status === "active" && displayActiveAP && (
+              <div className="card space-y-4">
+                <div className="text-center">
+                  <p className="text-gray-400 text-sm">Bid is at</p>
+                  <p className="text-4xl font-extrabold text-amber-400">₹{formatMoney(currentBid)}</p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    className="btn-secondary px-4"
+                    disabled={bidding || hammerOpen || !displayActiveAP || currentBid <= displayActiveAP.base_price}
+                    onClick={undoRaise}
+                    title="Undo the last raise"
+                  >
+                    ↶ Undo
+                  </button>
+                  <button
+                    className="btn-primary flex-1 text-xl py-4"
+                    disabled={bidding || hammerOpen}
+                    onClick={raiseBid}
+                  >
+                    + ₹{formatMoney(step)} → ₹{formatMoney(currentBid + step)}
+                  </button>
+                </div>
+
+                {hammerOpen && (
+                  <div className="border-t border-gray-800 pt-4 space-y-2">
+                    <p className="font-semibold">
+                      🔨 Sold at ₹{formatMoney(currentBid)} to which team?
+                    </p>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                      {store.teams
+                        .filter((t) => t.captain_id !== null)
+                        .map((t) => {
+                          const remaining = t.budget - t.spent;
+                          const full = t.player_count >= t.max_players;
+                          const cannot = remaining < currentBid || full;
+                          return (
+                            <button
+                              key={t.id}
+                              className="btn-secondary text-sm"
+                              disabled={cannot}
+                              title={full ? "Roster full" : remaining < currentBid ? "Not enough budget" : ""}
+                              onClick={() => confirmHammer(t.captain_id as number)}
+                            >
+                              {t.name}
+                              <span className="block text-[11px] text-gray-500">
+                                {full ? "Roster full" : `Left ₹${formatMoney(remaining)}`}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        className="btn-secondary border-red-500/30 text-red-400 flex-1"
+                        onClick={() => confirmHammer(null)}
+                      >
+                        Unsold
+                      </button>
+                      <button className="btn-secondary flex-1" onClick={() => setHammerOpen(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}

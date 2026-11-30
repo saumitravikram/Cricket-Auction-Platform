@@ -4,34 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
-
-function RatingSlider({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div>
-      <div className="flex justify-between mb-1">
-        <label className="label">{label}</label>
-        <span className="text-amber-400 font-bold">{value}/10</span>
-      </div>
-      <input
-        type="range"
-        min={1}
-        max={10}
-        step={0.5}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="w-full accent-amber-500"
-      />
-    </div>
-  );
-}
+import { SPECIALITIES } from "@/components/PlayerStats";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -39,9 +12,10 @@ export default function OnboardingPage() {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState({
     phone: "",
-    batting_rating: 5,
-    bowling_rating: 5,
-    fielding_rating: 5,
+    matches_played: "",
+    runs_scored: "",
+    wickets_taken: "",
+    speciality: "",
   });
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -73,9 +47,10 @@ export default function OnboardingPage() {
       // Save onboarding data
       const { data } = await api.patch("/auth/onboard", {
         phone: form.phone || null,
-        batting_rating: form.batting_rating,
-        bowling_rating: form.bowling_rating,
-        fielding_rating: form.fielding_rating,
+        matches_played: form.matches_played === "" ? null : parseInt(form.matches_played, 10),
+        runs_scored: form.runs_scored === "" ? null : parseInt(form.runs_scored, 10),
+        wickets_taken: form.wickets_taken === "" ? null : parseInt(form.wickets_taken, 10),
+        speciality: form.speciality || null,
       });
 
       if (token) setAuth(data, token);
@@ -133,28 +108,44 @@ export default function OnboardingPage() {
               />
             </div>
             <button className="btn-primary w-full" onClick={() => setStep(2)}>
-              Next: Cricket Ratings
+              Next: Cricket Stats
             </button>
           </div>
         )}
 
         {step === 2 && (
           <div className="space-y-6">
-            <RatingSlider
-              label="Batting Rating"
-              value={form.batting_rating}
-              onChange={(v) => setForm({ ...form, batting_rating: v })}
-            />
-            <RatingSlider
-              label="Bowling Rating"
-              value={form.bowling_rating}
-              onChange={(v) => setForm({ ...form, bowling_rating: v })}
-            />
-            <RatingSlider
-              label="Fielding Rating"
-              value={form.fielding_rating}
-              onChange={(v) => setForm({ ...form, fielding_rating: v })}
-            />
+            <div>
+              <label className="label">Player Speciality</label>
+              <select
+                className="input"
+                value={form.speciality}
+                onChange={(e) => setForm({ ...form, speciality: e.target.value })}
+              >
+                <option value="">Select…</option>
+                {SPECIALITIES.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {([
+                ["matches_played", "Matches"],
+                ["runs_scored", "Runs scored"],
+                ["wickets_taken", "Wickets taken"],
+              ] as const).map(([key, label]) => (
+                <div key={key}>
+                  <label className="label">{label}</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    value={form[key]}
+                    onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+                  />
+                </div>
+              ))}
+            </div>
             <div className="flex gap-3">
               <button className="btn-secondary flex-1" onClick={() => setStep(1)}>
                 Back

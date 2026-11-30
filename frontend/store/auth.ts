@@ -8,6 +8,10 @@ export interface User {
   roles: string[];
   profile_photo: string | null;
   batting_rating: number;
+  matches_played?: number;
+  runs_scored?: number;
+  wickets_taken?: number;
+  speciality?: string | null;
   bowling_rating: number;
   fielding_rating: number;
   onboarded: boolean;

@@ -52,6 +52,18 @@ class EventSettingsUpdatePayload(BaseModel):
     team_max_players: int | None = None
     player_base_price: int | None = Field(default=None, ge=100)
 
+class BidIncrementBracket(BaseModel):
+    from_amount: int = Field(alias="from", ge=0)
+    step: int = Field(gt=0)
+
+    model_config = {"populate_by_name": True}
+
+
+class BidIncrementsPayload(BaseModel):
+    # Empty list = go back to the built-in default rule.
+    brackets: list[BidIncrementBracket] = Field(default_factory=list, max_length=30)
+
+
 router = APIRouter(prefix="/organizer", tags=["organizer"])
 
 
@@ -497,6 +509,29 @@ async def update_settings(
         for p in players:
             p.base_price = payload.player_base_price
 
+    await db.commit()
+    await db.refresh(event)
+    return AuctionEventOut.model_validate(event)
+
+
+@router.patch("/events/{event_id}/bid-increments", response_model=AuctionEventOut)
+async def update_bid_increments(
+    event_id: int,
+    payload: BidIncrementsPayload,
+    current_user: User = Depends(require_role(ROLE_ORGANIZER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set the bid jump per money bracket. Allowed any time before the event is completed."""
+    event = await _get_event_for_organizer(event_id, current_user, db)
+    if event.status == AuctionStatus.completed:
+        raise HTTPException(status_code=400, detail="Event is completed")
+    froms = [b.from_amount for b in payload.brackets]
+    if len(froms) != len(set(froms)):
+        raise HTTPException(status_code=400, detail="Each bracket needs a different starting amount")
+    event.bid_increments = (
+        sorted(({"from": b.from_amount, "step": b.step} for b in payload.brackets), key=lambda b: b["from"])
+        or None
+    )
     await db.commit()
     await db.refresh(event)
     return AuctionEventOut.model_validate(event)

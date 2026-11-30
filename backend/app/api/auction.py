@@ -1,3 +1,4 @@
+from typing import Optional
 import asyncio
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, WebSocketException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +14,7 @@ from app.schemas.auction import (
     AuctionPlayerOut,
     AuctionEventOut,
     BidCreate,
+    HammerRequest,
     BidOut,
     NextPlayerRequest,
     TeamOut,
@@ -121,6 +123,13 @@ async def list_players_info(
             "name": user.name,
             "email": user.email,
             "profile_photo": user.profile_photo,
+            "batting_rating": user.batting_rating,
+            "bowling_rating": user.bowling_rating,
+            "fielding_rating": user.fielding_rating,
+            "matches_played": user.matches_played,
+            "runs_scored": user.runs_scored,
+            "wickets_taken": user.wickets_taken,
+            "speciality": user.speciality,
         }
         for ap, user in rows
     ]
@@ -216,6 +225,9 @@ async def place_bid(
     current_user: User = Depends(require_role(ROLE_CAPTAIN)),
     db: AsyncSession = Depends(get_db),
 ):
+    # Captain self-bidding is disabled: captains call bids out loud and the
+    # auctioneer raises the bid, then picks the winning team at hammer.
+    raise HTTPException(status_code=403, detail="Bids are entered by the auctioneer")
     result = await db.execute(select(AuctionEvent).where(AuctionEvent.id == event_id))
     event = result.scalar_one_or_none()
     if not event or event.status != AuctionStatus.active:
@@ -234,9 +246,56 @@ async def place_bid(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/events/{event_id}/raise-bid", response_model=AuctionPlayerOut)
+async def raise_bid(
+    event_id: int,
+    current_user: User = Depends(require_role(ROLE_AUCTIONEER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Auctioneer raises the active player's bid by one step."""
+    result = await db.execute(select(AuctionEvent).where(AuctionEvent.id == event_id))
+    event = result.scalar_one_or_none()
+    if not event or event.status != AuctionStatus.active:
+        raise HTTPException(status_code=400, detail="Auction is not active")
+
+    active_player = await _get_active_player(event_id, db)
+    if not active_player:
+        raise HTTPException(status_code=400, detail="No active player to bid on")
+
+    try:
+        ap = await auction_service.raise_bid(event_id, active_player.id, db)
+        return AuctionPlayerOut.model_validate(ap)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/events/{event_id}/undo-raise", response_model=AuctionPlayerOut)
+async def undo_raise(
+    event_id: int,
+    current_user: User = Depends(require_role(ROLE_AUCTIONEER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Auctioneer undoes the last raise on the active player."""
+    result = await db.execute(select(AuctionEvent).where(AuctionEvent.id == event_id))
+    event = result.scalar_one_or_none()
+    if not event or event.status != AuctionStatus.active:
+        raise HTTPException(status_code=400, detail="Auction is not active")
+
+    active_player = await _get_active_player(event_id, db)
+    if not active_player:
+        raise HTTPException(status_code=400, detail="No active player")
+
+    try:
+        ap = await auction_service.undo_raise(event_id, active_player.id, db)
+        return AuctionPlayerOut.model_validate(ap)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/events/{event_id}/hammer")
 async def hammer(
     event_id: int,
+    payload: Optional[HammerRequest] = None,
     current_user: User = Depends(require_role(ROLE_AUCTIONEER)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -244,7 +303,13 @@ async def hammer(
     if not active_player:
         raise HTTPException(status_code=400, detail="No active player")
 
-    await auction_service.hammer_player(event_id, active_player.id, db)
+    try:
+        await auction_service.hammer_player(
+            event_id, active_player.id, db,
+            winning_captain_id=payload.captain_id if payload else None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"detail": "hammered"}
 
 

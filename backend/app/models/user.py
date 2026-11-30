@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import String, Float, DateTime, ARRAY
+from sqlalchemy import String, Float, DateTime, ARRAY, Integer
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -33,6 +33,12 @@ class User(Base):
     batting_rating: Mapped[float] = mapped_column(Float, default=5.0)
     bowling_rating: Mapped[float] = mapped_column(Float, default=5.0)
     fielding_rating: Mapped[float] = mapped_column(Float, default=5.0)
+
+    # Career stats shown during the auction
+    matches_played: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    runs_scored: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    wickets_taken: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    speciality: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     is_active: Mapped[bool] = mapped_column(default=True)
     onboarded: Mapped[bool] = mapped_column(default=False)

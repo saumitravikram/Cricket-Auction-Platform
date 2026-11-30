@@ -38,6 +38,7 @@ class AuctionEventOut(BaseModel):
     team_budget: int
     team_max_players: int
     player_base_price: int
+    bid_increments: Optional[list[dict]] = None
     logo: Optional[str] = None
     created_at: datetime
 
@@ -102,6 +103,11 @@ class AuctionPlayerOut(BaseModel):
 
 class BidCreate(BaseModel):
     amount: int
+
+
+class HammerRequest(BaseModel):
+    # Captain of the team that won the player at the current bid. Omit / null = unsold.
+    captain_id: Optional[int] = None
 
 
 class BidOut(BaseModel):

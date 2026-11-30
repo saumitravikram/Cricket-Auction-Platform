@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.models.user import ALL_ROLES
 
@@ -39,11 +39,18 @@ class UserLogin(BaseModel):
         return v.lower()
 
 
+Speciality = Literal["Batsman", "Bowler", "All-rounder", "Wicket-keeper"]
+
+
 class UserOnboard(BaseModel):
     phone: Optional[str] = None
-    batting_rating: float = 5.0
-    bowling_rating: float = 5.0
-    fielding_rating: float = 5.0
+    batting_rating: Optional[float] = None
+    bowling_rating: Optional[float] = None
+    fielding_rating: Optional[float] = None
+    matches_played: Optional[int] = Field(default=None, ge=0, le=100000)
+    runs_scored: Optional[int] = Field(default=None, ge=0, le=10000000)
+    wickets_taken: Optional[int] = Field(default=None, ge=0, le=100000)
+    speciality: Optional[Speciality] = None
 
 
 class UserOut(BaseModel):
@@ -56,6 +63,10 @@ class UserOut(BaseModel):
     batting_rating: float
     bowling_rating: float
     fielding_rating: float
+    matches_played: int = 0
+    runs_scored: int = 0
+    wickets_taken: int = 0
+    speciality: Optional[str] = None
     onboarded: bool
     created_at: datetime
 

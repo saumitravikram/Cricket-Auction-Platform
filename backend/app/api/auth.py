@@ -156,9 +156,20 @@ async def onboard(
 ):
     if payload.phone is not None:
         current_user.phone = payload.phone
-    current_user.batting_rating = payload.batting_rating
-    current_user.bowling_rating = payload.bowling_rating
-    current_user.fielding_rating = payload.fielding_rating
+    if payload.batting_rating is not None:
+        current_user.batting_rating = payload.batting_rating
+    if payload.bowling_rating is not None:
+        current_user.bowling_rating = payload.bowling_rating
+    if payload.fielding_rating is not None:
+        current_user.fielding_rating = payload.fielding_rating
+    if payload.matches_played is not None:
+        current_user.matches_played = payload.matches_played
+    if payload.runs_scored is not None:
+        current_user.runs_scored = payload.runs_scored
+    if payload.wickets_taken is not None:
+        current_user.wickets_taken = payload.wickets_taken
+    if payload.speciality is not None:
+        current_user.speciality = payload.speciality
     current_user.onboarded = True
     await db.commit()
     await db.refresh(current_user)

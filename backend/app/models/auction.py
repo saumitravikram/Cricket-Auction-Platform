@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime, timezone
 
-from sqlalchemy import String, Enum, Integer, ForeignKey, Float, DateTime, ARRAY, Text
+from sqlalchemy import String, Enum, Integer, ForeignKey, Float, DateTime, ARRAY, Text, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -43,6 +43,8 @@ class AuctionEvent(Base):
     
     # Global player base price (minimum 1000)
     player_base_price: Mapped[int] = mapped_column(Integer, default=1000)
+    # Bid jump brackets: [{"from": rupees, "step": rupees}]; None = default rule
+    bid_increments: Mapped[list | None] = mapped_column(JSON, nullable=True)
     
     # Final viewer count (persisted when event completes)
     total_viewers: Mapped[int | None] = mapped_column(Integer, nullable=True)

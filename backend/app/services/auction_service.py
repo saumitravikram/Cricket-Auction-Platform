@@ -16,6 +16,7 @@ from app.models.auction import (
     TeamPlayer,
 )
 from app.core.redis import get_redis
+from app.core.bidding import min_bid_step
 from app.ws.manager import manager
 from app.services import email_service
 from app.core.queue import enqueue
@@ -456,11 +457,7 @@ async def set_next_player(
     # Store active player in Redis and start timer
     # redis already fetched at start of function
     await redis.set(_active_key(event_id), ap.id)
-    await redis.set(_timer_key(event_id), TIMER_SECONDS)
-    
-    # Start countdown in background on this worker
-    task = asyncio.create_task(_run_timer(event_id, ap.id))
-    _timer_tasks[event_id] = task
+    # Timer flow removed: the auctioneer raises the bid and hammers manually.
 
     await manager.broadcast(
         event_id,
@@ -545,19 +542,8 @@ async def place_bid(
     if amount <= ap.current_bid:
         raise ValueError(f"Bid must be higher than current bid ({ap.current_bid})")
 
-    # Tiered minimum bid increment based on current bid
-    # >= 100000 => step 10000
-    # >= 10000  => step 1000
-    # >= 1000   => step 100
-    # < 1000    => step 50
-    if ap.current_bid >= 100000:
-        min_step = 10000
-    elif ap.current_bid >= 10000:
-        min_step = 1000
-    elif ap.current_bid >= 1000:
-        min_step = 100
-    else:
-        min_step = 50
+    # Tiered minimum bid increment based on current bid (see app/core/bidding.py)
+    min_step = min_bid_step(ap.current_bid, await _event_brackets(event_id, db))
 
     increment = amount - ap.current_bid
     is_first_bid = ap.current_bidder_id is None
@@ -652,13 +638,130 @@ async def place_bid(
     return bid
 
 
-async def hammer_player(event_id: int, auction_player_id: int, db: AsyncSession):
+async def raise_bid(event_id: int, auction_player_id: int, db: AsyncSession) -> AuctionPlayer:
+    """Auctioneer raises the current bid by one step. No team is attached until hammer."""
+    result = await db.execute(
+        select(AuctionPlayer).where(
+            AuctionPlayer.id == auction_player_id,
+            AuctionPlayer.event_id == event_id,
+        )
+    )
+    ap = result.scalar_one_or_none()
+    if not ap or ap.status != PlayerAuctionStatus.active:
+        raise ValueError("No active player to bid on")
+
+    ap.current_bid = ap.current_bid + min_bid_step(ap.current_bid, await _event_brackets(event_id, db))
+    ap.current_bidder_id = None
+    await db.commit()
+    await db.refresh(ap)
+
+    await manager.broadcast(
+        event_id,
+        {
+            "type": "new_bid",
+            "event_id": event_id,
+            "auction_player_id": ap.id,
+            "captain_id": None,
+            "amount": ap.current_bid,
+            "current_bid": ap.current_bid,
+        },
+    )
+    return ap
+
+
+async def _event_brackets(event_id: int, db: AsyncSession):
+    res = await db.execute(select(AuctionEvent.bid_increments).where(AuctionEvent.id == event_id))
+    return res.scalar_one_or_none()
+
+
+def _previous_raise(base_price: int, current_bid: int, brackets=None) -> Optional[int]:
+    """Bid before the last raise. Raises always add min_bid_step from the base
+    price, so replaying the steps from base finds the previous value exactly."""
+    b = base_price
+    while b + min_bid_step(b, brackets) < current_bid:
+        b += min_bid_step(b, brackets)
+    return b if b + min_bid_step(b, brackets) == current_bid else None
+
+
+async def undo_raise(event_id: int, auction_player_id: int, db: AsyncSession) -> AuctionPlayer:
+    """Auctioneer undoes the last raise (back one step, never below base price)."""
+    result = await db.execute(
+        select(AuctionPlayer).where(
+            AuctionPlayer.id == auction_player_id,
+            AuctionPlayer.event_id == event_id,
+        )
+    )
+    ap = result.scalar_one_or_none()
+    if not ap or ap.status != PlayerAuctionStatus.active:
+        raise ValueError("No active player to bid on")
+    if ap.current_bid <= ap.base_price:
+        raise ValueError("Bid is already at base price")
+
+    prev = _previous_raise(ap.base_price, ap.current_bid, await _event_brackets(event_id, db))
+    if prev is None:
+        # Bid is off the step ladder (e.g. legacy data); fall back to base price.
+        prev = ap.base_price
+    ap.current_bid = prev
+    ap.current_bidder_id = None
+    await db.commit()
+    await db.refresh(ap)
+
+    await manager.broadcast(
+        event_id,
+        {
+            "type": "new_bid",
+            "event_id": event_id,
+            "auction_player_id": ap.id,
+            "captain_id": None,
+            "amount": ap.current_bid,
+            "current_bid": ap.current_bid,
+            "undo": True,
+        },
+    )
+    return ap
+
+
+async def hammer_player(
+    event_id: int,
+    auction_player_id: int,
+    db: AsyncSession,
+    winning_captain_id: Optional[int] = None,
+):
+    """Close bidding on the active player.
+
+    winning_captain_id = captain of the team that won at the current bid; None = unsold.
+    """
     result = await db.execute(
         select(AuctionPlayer).where(AuctionPlayer.id == auction_player_id)
     )
     ap = result.scalar_one_or_none()
     if not ap or ap.status != PlayerAuctionStatus.active:
         return
+
+    if winning_captain_id is not None:
+        if ap.player_id == winning_captain_id:
+            raise ValueError("A captain cannot buy themselves")
+        team_res = await db.execute(
+            select(Team).where(Team.event_id == event_id, Team.captain_id == winning_captain_id)
+        )
+        win_team = team_res.scalar_one_or_none()
+        if not win_team:
+            raise ValueError("Selected captain has no team in this event")
+        remaining = win_team.budget - win_team.spent
+        if ap.current_bid > remaining:
+            raise ValueError(f"{win_team.name} cannot afford this bid. Remaining: {remaining}")
+        roster_res = await db.execute(select(TeamPlayer).where(TeamPlayer.team_id == win_team.id))
+        if len(roster_res.scalars().all()) >= win_team.max_players:
+            raise ValueError(f"{win_team.name} roster is full")
+        ap.current_bidder_id = winning_captain_id
+        db.add(Bid(
+            event_id=event_id,
+            auction_player_id=ap.id,
+            captain_id=winning_captain_id,
+            amount=ap.current_bid,
+        ))
+    else:
+        ap.current_bidder_id = None
 
     # Clear timer ownership and keys - signals all workers to stop their timers
     redis = await get_redis()

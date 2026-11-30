@@ -1,12 +1,16 @@
 "use client";
 
+import { formatMoney } from "@/lib/bidSteps";
+import PlayerStats, { PlayerProfile } from "@/components/PlayerStats";
+
 interface Props {
   playerName: string;
   playerPhoto?: string;
   basePrice: number;
   currentBid: number;
   currentBidderName?: string;
-  timer: number;
+  timer?: number; // unused: timer flow removed
+  profile?: PlayerProfile;
   status: string;
 }
 
@@ -16,11 +20,9 @@ export default function AuctionPlayerCard({
   basePrice,
   currentBid,
   currentBidderName,
-  timer,
   status,
+  profile,
 }: Props) {
-  const timerColor =
-    timer > 30 ? "text-green-400" : timer > 10 ? "text-amber-400" : "text-red-400";
 
   return (
     <div className="card border-2 border-amber-500/40 relative overflow-hidden">
@@ -38,23 +40,19 @@ export default function AuctionPlayerCard({
             <div>
               <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">On Auction</p>
               <h2 className="text-3xl font-extrabold">{playerName}</h2>
-              <p className="text-gray-500 text-sm mt-1">Base Price: {basePrice}</p>
+              <p className="text-gray-500 text-sm mt-1">Base Price: ₹{formatMoney(basePrice)}</p>
             </div>
           </div>
-          {status === "active" && (
-            <div className="text-center">
-              <p className={`text-5xl font-mono font-bold ${timerColor}`}>
-                {timer.toString().padStart(2, "0")}
-              </p>
-              <p className="text-xs text-gray-500">seconds</p>
-            </div>
-          )}
+        </div>
+
+        <div className="mb-4">
+          <PlayerStats profile={profile} />
         </div>
 
         <div className="bg-gray-800 rounded-xl p-4 text-center">
           <p className="text-gray-400 text-sm mb-1">Current Bid</p>
           <p className="text-4xl font-extrabold text-amber-400">
-            {currentBid > 0 ? currentBid : basePrice}
+            ₹{formatMoney(currentBid > 0 ? currentBid : basePrice)}
           </p>
           {currentBidderName && (
             <p className="text-gray-400 text-sm mt-2">
