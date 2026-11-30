@@ -11,7 +11,6 @@ One row per player. Delete the two `Example ...` rows before importing.
 | `matches_played` | no | Whole number, blank = 0 | `40` |
 | `runs_scored` | no | Whole number, blank = 0 | `1250` |
 | `wickets_taken` | no | Whole number, blank = 0 | `12` |
-| `team_owner` | no | `yes` / `no` (blank = no). Marks captain candidates; it does not create teams | `yes` |
 | `photo_file` | no | File name of the player's photo, saved in the **same folder as the CSV** (jpg/jpeg/png/webp). Blank = initial shown instead | `rahul.jpg` |
 | `email` | no | Login email. Blank = `<phone>@<domain>` (domain chosen at import, e.g. `wpl.invalid`) | |
 | `password` | no | Login password. Blank = the phone number | |
