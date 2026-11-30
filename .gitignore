@@ -218,3 +218,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .DS_Store
+
+# Player seed data (contains personal data) - keep only the template in git
+backend/seed/*.csv
+!backend/seed/players_template.csv
+backend/seed/photos/
