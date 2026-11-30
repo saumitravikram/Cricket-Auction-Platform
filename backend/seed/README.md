@@ -12,7 +12,7 @@ One row per player. Delete the two `Example ...` rows before importing.
 | `runs_scored` | no | Whole number, blank = 0 | `1250` |
 | `wickets_taken` | no | Whole number, blank = 0 | `12` |
 | `team_owner` | no | `yes` / `no` (blank = no). Marks captain candidates; it does not create teams | `yes` |
-| `photo_file` | no | File name of the player's photo inside the `photos/` folder next to the CSV (jpg/png/webp). Blank = initial shown instead | `rahul.jpg` |
+| `photo_file` | no | File name of the player's photo, saved in the **same folder as the CSV** (jpg/jpeg/png/webp). Blank = initial shown instead | `rahul.jpg` |
 | `email` | no | Login email. Blank = `<phone>@<domain>` (domain chosen at import, e.g. `wpl.invalid`) | |
 | `password` | no | Login password. Blank = the phone number | |
 
@@ -21,12 +21,12 @@ One row per player. Delete the two `Example ...` rows before importing.
 - In Excel, format the `phone` column as **Text** before pasting numbers, so it stays exactly 10 digits.
 - Speciality from the Google Form maps as: All-Rounder → `All-rounder`, Batting → `Batsman`, Bowling → `Bowler`, Wicket keeping → `Wicket-keeper`.
 - Remove duplicate submissions (same person twice) before importing.
-- Keep the filled CSV and photos **out of git**: they contain phone numbers. `backend/seed/*.csv` (except this template) and `backend/seed/photos/` are gitignored.
+- Keep the filled CSV and photos **out of git**: they contain personal data. In `backend/seed/`, every `.csv` except this template, and all `.jpg/.jpeg/.png/.webp` files, are gitignored.
 
 ## Folder layout for the import
 
     backend/seed/
       players.csv        <- your filled copy of the template
-      photos/
-        rahul.jpg
-        ...
+      rahul.jpg          <- photos sit next to the CSV
+      neha.png
+      ...

@@ -222,4 +222,10 @@ yarn-error.log*
 # Player seed data (contains personal data) - keep only the template in git
 backend/seed/*.csv
 !backend/seed/players_template.csv
-backend/seed/photos/
+backend/seed/*.jpg
+backend/seed/*.jpeg
+backend/seed/*.png
+backend/seed/*.webp
+backend/seed/*.JPG
+backend/seed/*.JPEG
+backend/seed/*.PNG
