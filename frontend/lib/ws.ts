@@ -1,5 +1,13 @@
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/api/auction/ws";
 
+// A path like "/api/auction/ws" means "same host the page was opened from",
+// so the app works from any address (localhost, LAN IP, hostname) without config.
+function resolveWsBase(): string {
+  if (!WS_URL.startsWith("/") || typeof window === "undefined") return WS_URL;
+  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${window.location.host}${WS_URL}`;
+}
+
 export type AuctionMessage = {
   type: string;
   [key: string]: unknown;
@@ -20,7 +28,7 @@ export class AuctionSocket {
 
   connect() {
     this.manuallyClosed = false;
-    const url = `${WS_URL}/${this.eventId}?token=${this.token}`;
+    const url = `${resolveWsBase()}/${this.eventId}?token=${this.token}`;
     this.ws = new WebSocket(url);
 
     this.ws.onmessage = (e) => {
