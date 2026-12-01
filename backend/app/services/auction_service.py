@@ -1,4 +1,3 @@
-import asyncio
 import random
 from typing import Optional
 
@@ -21,28 +20,8 @@ from app.ws.manager import manager
 from app.services import email_service
 from app.core.queue import enqueue
 
-TIMER_KEY = "auction:{event_id}:timer"
 ACTIVE_PLAYER_KEY = "auction:{event_id}:active_player"
 LAST_HAMMERED_KEY = "auction:{event_id}:last_hammered"
-TIMER_SECONDS = 180
-
-# Track running timer tasks per event (local to this worker)
-_timer_tasks: dict[int, asyncio.Task] = {}
-
-
-def _timer_owner_key(event_id: int) -> str:
-    """Redis key to track which worker owns the timer."""
-    return f"auction:{event_id}:timer_owner"
-
-
-def _get_worker_id() -> str:
-    """Get unique identifier for this worker process."""
-    import os
-    return f"{os.getpid()}"
-
-
-def _timer_key(event_id: int) -> str:
-    return f"auction:{event_id}:timer"
 
 
 def _active_key(event_id: int) -> str:
@@ -69,7 +48,6 @@ async def get_auction_state(event_id: int, db: AsyncSession) -> dict:
     players = players_result.scalars().all()
 
     redis = await get_redis()
-    timer = await redis.get(_timer_key(event_id))
     active_player_id = await redis.get(_active_key(event_id))
 
     return {
@@ -77,7 +55,6 @@ async def get_auction_state(event_id: int, db: AsyncSession) -> dict:
         "event_id": event_id,
         "status": event.status,
         "scheduled_at": event.scheduled_at.isoformat() if event.scheduled_at else None,
-        "timer": int(timer) if timer else 0,
         "active_player_id": int(active_player_id) if active_player_id else None,
         "teams": [
             {
@@ -300,16 +277,6 @@ async def pause_auction(event_id: int, db: AsyncSession) -> AuctionEvent:
     if not event or event.status != AuctionStatus.active:
         raise ValueError("Auction not active")
 
-    # Stop timer - clear ownership to signal all workers to stop
-    redis = await get_redis()
-    await redis.delete(_timer_owner_key(event_id))
-    await redis.delete(_timer_key(event_id))
-    
-    # Cancel local timer task if we have one
-    task = _timer_tasks.pop(event_id, None)
-    if task and not task.done():
-        task.cancel()
-
     event.status = AuctionStatus.paused
     await db.commit()
     await db.refresh(event)
@@ -324,16 +291,8 @@ async def finish_auction(event_id: int, db: AsyncSession) -> AuctionEvent:
     if not event or event.status not in (AuctionStatus.active, AuctionStatus.paused):
         raise ValueError("Auction must be active or paused to finish")
 
-    # Stop timer - clear ownership to signal all workers to stop
     redis = await get_redis()
-    await redis.delete(_timer_owner_key(event_id))
-    await redis.delete(_timer_key(event_id))
     await redis.delete(_active_key(event_id))
-    
-    # Cancel local timer task if we have one
-    task = _timer_tasks.pop(event_id, None)
-    if task and not task.done():
-        task.cancel()
 
     # Mark active players as unsold
     active_players_res = await db.execute(
@@ -397,22 +356,7 @@ async def set_next_player(
     player_id: Optional[int],
     db: AsyncSession,
 ) -> AuctionPlayer:
-    # Take over timer ownership via Redis to stop any running timers on other workers
     redis = await get_redis()
-    worker_id = _get_worker_id()
-    owner_key = _timer_owner_key(event_id)
-    
-    # Take ownership - this signals other workers to stop their timers
-    await redis.set(owner_key, worker_id)
-    
-    # Cancel local timer task if we have one
-    task = _timer_tasks.pop(event_id, None)
-    if task and not task.done():
-        task.cancel()
-        try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            pass
 
     # Defensive normalization: if any stale rows are still marked active
     # (e.g. from old runs/crashes), mark them unsold before moving next.
@@ -463,10 +407,7 @@ async def set_next_player(
     await db.refresh(ap)
     await redis.delete(_bid_history_key(event_id, ap.id))
 
-    # Store active player in Redis and start timer
-    # redis already fetched at start of function
     await redis.set(_active_key(event_id), ap.id)
-    # Timer flow removed: the auctioneer raises the bid and hammers manually.
 
     await manager.broadcast(
         event_id,
@@ -481,46 +422,6 @@ async def set_next_player(
     )
 
     return ap
-
-
-async def _run_timer(event_id: int, auction_player_id: int):
-    """
-    Run the countdown timer. Uses Redis to coordinate across workers.
-    Only the worker that owns the timer will run the countdown.
-    """
-    redis = await get_redis()
-    worker_id = _get_worker_id()
-    owner_key = _timer_owner_key(event_id)
-    
-    try:
-        for remaining in range(TIMER_SECONDS, -1, -1):
-            # Check if we still own the timer (another worker may have taken over)
-            current_owner = await redis.get(owner_key)
-            if current_owner != worker_id:
-                # Another worker has taken over, stop this timer
-                return
-            
-            await redis.set(_timer_key(event_id), remaining)
-            await manager.broadcast(
-                event_id,
-                {"type": "timer_tick", "event_id": event_id, "remaining": remaining},
-            )
-            if remaining == 0:
-                break
-            await asyncio.sleep(1)
-
-        # Auto-hammer when timer reaches 0 - but only if we still own it
-        # Use atomic check-and-delete to prevent race conditions
-        current_owner = await redis.get(owner_key)
-        if current_owner == worker_id:
-            # Delete ownership BEFORE hammering to prevent other workers from
-            # thinking we still own it during the hammer operation
-            await redis.delete(owner_key)
-            from app.core.database import AsyncSessionLocal
-            async with AsyncSessionLocal() as db:
-                await hammer_player(event_id, auction_player_id, db)
-    except asyncio.CancelledError:
-        pass
 
 
 async def place_bid(
@@ -609,29 +510,6 @@ async def place_bid(
     db.add(bid)
     await db.commit()
     await db.refresh(ap)
-
-    # Reset timer to full duration on every valid bid.
-    # Take over timer ownership via Redis to coordinate across workers.
-    redis = await get_redis()
-    worker_id = _get_worker_id()
-    owner_key = _timer_owner_key(event_id)
-    
-    # Take ownership - this signals other workers to stop their timers
-    await redis.set(owner_key, worker_id)
-    await redis.set(_timer_key(event_id), TIMER_SECONDS)
-    
-    # Cancel local timer task if we have one
-    task = _timer_tasks.pop(event_id, None)
-    if task and not task.done():
-        task.cancel()
-        try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            pass
-
-    # Start new timer on this worker
-    task = asyncio.create_task(_run_timer(event_id, auction_player_id))
-    _timer_tasks[event_id] = task
 
     await manager.broadcast(
         event_id,
@@ -814,21 +692,8 @@ async def hammer_player(
     else:
         ap.current_bidder_id = None
 
-    # Clear timer ownership and keys - signals all workers to stop their timers
     redis = await get_redis()
-    await redis.delete(_timer_owner_key(event_id))
-    await redis.delete(_timer_key(event_id))
     await redis.delete(_active_key(event_id))
-
-    # Cancel local timer task if we have one (and it's not the current task doing auto-hammer)
-    task = _timer_tasks.pop(event_id, None)
-    current = asyncio.current_task()
-    if task and not task.done() and task is not current:
-        task.cancel()
-        try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            pass
 
     if ap.current_bidder_id:
         ap.status = PlayerAuctionStatus.sold

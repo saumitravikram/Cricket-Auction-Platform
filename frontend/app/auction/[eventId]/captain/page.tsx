@@ -135,7 +135,6 @@ export default function CaptainPage() {
     store.setFullState({
       eventId: eid,
       status: stateRes.data.status,
-      timer: stateRes.data.timer || 0,
       activePlayerId: stateRes.data.active_player_id,
       teams: stateRes.data.teams || [],
       players: stateRes.data.players || [],
@@ -202,7 +201,6 @@ export default function CaptainPage() {
     ws.connect();
 
     ws.on("*", (msg) => {
-      if (msg.type === "timer_tick") store.setTimer(msg.remaining as number);
       if (msg.type === "new_bid") {
         store.updateBid(msg.auction_player_id as number, msg.amount as number, msg.captain_id as number);
         setBidAmount((prev) => {
@@ -426,7 +424,6 @@ export default function CaptainPage() {
                 basePrice={activeAP.base_price}
                 currentBid={activeAP.current_bid}
                 currentBidderName={activeAP.current_bidder_id ? getTeamName(activeAP.current_bidder_id) : undefined}
-                timer={store.timer}
                 status={activeAP.status}
                 profile={playerProfiles[activeAP.player_id]}
               />

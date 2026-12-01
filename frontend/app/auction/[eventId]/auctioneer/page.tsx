@@ -37,7 +37,6 @@ export default function AuctioneerPage() {
     store.setFullState({
       eventId: eid,
       status: data.status,
-      timer: data.timer || 0,
       activePlayerId: data.active_player_id,
       teams: data.teams || [],
       players: data.players || [],
@@ -112,7 +111,6 @@ export default function AuctioneerPage() {
     ws.connect();
 
     ws.on("*", (msg) => {
-      if (msg.type === "timer_tick") store.setTimer(msg.remaining as number);
       if (msg.type === "new_bid")
         store.updateBid(msg.auction_player_id as number, msg.amount as number, msg.captain_id as number);
       if (msg.type === "player_sold")
@@ -158,7 +156,6 @@ export default function AuctioneerPage() {
 
   const activeAP = store.players.find((p) => p.id === store.activePlayerId);
   const displayActiveAP = activeAP?.status === "active" ? activeAP : null;
-  const isTimerRunning = false; // timer flow removed
   const captainIds = new Set(
     store.teams
       .map((t) => t.captain_id)
@@ -396,7 +393,6 @@ export default function AuctioneerPage() {
                     ? getTeamName(displayActiveAP.current_bidder_id)
                     : undefined
                 }
-                timer={store.timer}
                 status={displayActiveAP.status}
                 profile={playerProfiles[displayActiveAP.player_id]}
               />
@@ -653,10 +649,9 @@ export default function AuctioneerPage() {
                         {status !== "completed" && pendingPlayers.length === 0 && (
                           <div className="mt-2 flex justify-end">
                             <button
-                              className={`text-xs btn-secondary py-1 px-2 ${isTimerRunning ? "opacity-50 cursor-not-allowed" : ""}`}
+                              className="text-xs btn-secondary py-1 px-2"
                               onClick={() => nextPlayer(p.id)}
-                              disabled={status !== "active" || isTimerRunning}
-                              title={isTimerRunning ? "Wait for current timer to finish before re-auctioning" : ""}
+                              disabled={status !== "active"}
                             >
                               Re-auction
                             </button>

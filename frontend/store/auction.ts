@@ -24,13 +24,11 @@ export interface PlayerState {
 interface AuctionState {
   eventId: number | null;
   status: string;
-  timer: number;
   activePlayerId: number | null;
   teams: TeamState[];
   players: PlayerState[];
   setFullState: (state: Partial<AuctionState>) => void;
   updateBid: (auctionPlayerId: number, amount: number, captainId: number) => void;
-  setTimer: (remaining: number) => void;
   markPlayerSold: (auctionPlayerId: number, captainId: number, price: number) => void;
   markPlayerUnsold: (auctionPlayerId: number) => void;
   setActivePlayer: (auctionPlayerId: number, basePrice: number) => void;
@@ -39,7 +37,6 @@ interface AuctionState {
 export const useAuctionStore = create<AuctionState>((set) => ({
   eventId: null,
   status: "draft",
-  timer: 0,
   activePlayerId: null,
   teams: [],
   players: [],
@@ -54,8 +51,6 @@ export const useAuctionStore = create<AuctionState>((set) => ({
           : p
       ),
     })),
-
-  setTimer: (remaining) => set({ timer: remaining }),
 
   markPlayerSold: (auctionPlayerId, captainId, price) =>
     set((prev) => ({

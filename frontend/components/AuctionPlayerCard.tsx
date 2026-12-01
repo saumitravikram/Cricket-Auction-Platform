@@ -9,7 +9,6 @@ interface Props {
   basePrice: number;
   currentBid: number;
   currentBidderName?: string;
-  timer?: number; // unused: timer flow removed
   profile?: PlayerProfile;
   status: string;
 }

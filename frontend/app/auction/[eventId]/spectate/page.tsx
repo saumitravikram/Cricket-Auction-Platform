@@ -68,7 +68,6 @@ export default function SpectatePage() {
     store.setFullState({
       eventId: eid,
       status: data.status,
-      timer: data.timer || 0,
       activePlayerId: data.active_player_id,
       teams: data.teams || [],
       players: data.players || [],
@@ -136,7 +135,6 @@ export default function SpectatePage() {
     ws.connect();
 
     ws.on("*", (msg) => {
-      if (msg.type === "timer_tick") store.setTimer(msg.remaining as number);
       if (msg.type === "new_bid") {
         store.updateBid(msg.auction_player_id as number, msg.amount as number, msg.captain_id as number);
         const auction_player_id = msg.auction_player_id as number;
@@ -203,8 +201,6 @@ export default function SpectatePage() {
     (lastShownAuctionPlayerId
       ? store.players.find((p) => p.id === lastShownAuctionPlayerId)
       : undefined);
-  const timer = store.timer;
-  const timerColor = timer > 30 ? "text-green-400" : timer > 10 ? "text-amber-400" : "text-red-400 animate-pulse";
   const captainIds = new Set(
     store.teams
       .map((t) => t.captain_id)
