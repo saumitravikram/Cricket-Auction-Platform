@@ -106,6 +106,10 @@ class BidCreate(BaseModel):
     amount: int
 
 
+class SetBidRequest(BaseModel):
+    amount: int = Field(gt=0, le=10_000_000_000)
+
+
 class HammerRequest(BaseModel):
     # Captain of the team that won the player at the current bid. Omit / null = unsold.
     captain_id: Optional[int] = None

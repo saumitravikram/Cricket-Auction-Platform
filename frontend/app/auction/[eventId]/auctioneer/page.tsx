@@ -227,6 +227,25 @@ export default function AuctioneerPage() {
   const [hammerOpen, setHammerOpen] = useState(false);
   const currentBid = displayActiveAP ? displayActiveAP.current_bid || displayActiveAP.base_price : 0;
   const step = getMinBidStep(currentBid, bidBrackets);
+  const [manualLakh, setManualLakh] = useState("");
+  const manualAmount = Math.round((parseFloat(manualLakh) || 0) * 100_000);
+  const manualError = !manualLakh
+    ? ""
+    : manualAmount <= currentBid
+      ? `Must be above ₹${formatMoney(currentBid)}`
+      : "";
+  const setManualBid = async () => {
+    if (!manualAmount || manualError) return;
+    setBidding(true);
+    try {
+      await api.post(`/auction/events/${eid}/set-bid`, { amount: manualAmount });
+      setManualLakh("");
+    } catch (e: any) {
+      alert(e.response?.data?.detail || "Could not set bid");
+    } finally {
+      setBidding(false);
+    }
+  };
   const undoRaise = async () => {
     setBidding(true);
     try {
@@ -414,6 +433,37 @@ export default function AuctioneerPage() {
                     + ₹{formatMoney(step)} → ₹{formatMoney(currentBid + step)}
                   </button>
                 </div>
+                <form
+                  className="flex gap-2 items-start"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setManualBid();
+                  }}
+                >
+                  <div className="flex-1">
+                    <input
+                      className="input w-full"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="any"
+                      placeholder="Manual bid in lakh (e.g. 125 = ₹1.25 Cr)"
+                      value={manualLakh}
+                      disabled={bidding || hammerOpen}
+                      onChange={(e) => setManualLakh(e.target.value)}
+                    />
+                    <p className={`text-[11px] mt-1 ${manualError ? "text-red-400" : "text-gray-500"}`}>
+                      {manualError || (manualAmount ? `= ₹${formatMoney(manualAmount)}` : "Use when a captain calls a jump bid")}
+                    </p>
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn-secondary whitespace-nowrap"
+                    disabled={bidding || hammerOpen || !manualAmount || !!manualError}
+                  >
+                    Set bid
+                  </button>
+                </form>
 
                 {hammerOpen && (
                   <div className="border-t border-gray-800 pt-4 space-y-2">

@@ -49,6 +49,11 @@ def _active_key(event_id: int) -> str:
     return f"auction:{event_id}:active_player"
 
 
+def _bid_history_key(event_id: int, auction_player_id: int) -> str:
+    """Redis list of bids before each raise / manual set, newest last (used by undo)."""
+    return f"auction:{event_id}:bid_history:{auction_player_id}"
+
+
 async def get_auction_state(event_id: int, db: AsyncSession) -> dict:
     result = await db.execute(select(AuctionEvent).where(AuctionEvent.id == event_id))
     event = result.scalar_one_or_none()
@@ -456,6 +461,7 @@ async def set_next_player(
     ap.current_bidder_id = None
     await db.commit()
     await db.refresh(ap)
+    await redis.delete(_bid_history_key(event_id, ap.id))
 
     # Store active player in Redis and start timer
     # redis already fetched at start of function
@@ -653,23 +659,71 @@ async def raise_bid(event_id: int, auction_player_id: int, db: AsyncSession) -> 
     if not ap or ap.status != PlayerAuctionStatus.active:
         raise ValueError("No active player to bid on")
 
+    previous = ap.current_bid
     ap.current_bid = ap.current_bid + min_bid_step(ap.current_bid, await _event_brackets(event_id, db))
     ap.current_bidder_id = None
     await db.commit()
     await db.refresh(ap)
 
-    await manager.broadcast(
-        event_id,
-        {
-            "type": "new_bid",
-            "event_id": event_id,
-            "auction_player_id": ap.id,
-            "captain_id": None,
-            "amount": ap.current_bid,
-            "current_bid": ap.current_bid,
-        },
-    )
+    redis = await get_redis()
+    await redis.rpush(_bid_history_key(event_id, ap.id), previous)
+    await _broadcast_bid(event_id, ap)
     return ap
+
+
+async def set_bid(event_id: int, auction_player_id: int, amount: int, db: AsyncSession) -> AuctionPlayer:
+    """Auctioneer sets the bid to a typed amount (e.g. a captain calls a jump bid).
+
+    Must be above the current bid. Not tied to the step brackets, but it must be
+    affordable by at least one team that still has roster space.
+    """
+    result = await db.execute(
+        select(AuctionPlayer).where(
+            AuctionPlayer.id == auction_player_id,
+            AuctionPlayer.event_id == event_id,
+        )
+    )
+    ap = result.scalar_one_or_none()
+    if not ap or ap.status != PlayerAuctionStatus.active:
+        raise ValueError("No active player to bid on")
+    if amount <= ap.current_bid:
+        raise ValueError(f"Amount must be above the current bid ({ap.current_bid})")
+
+    teams = (await db.execute(select(Team).where(Team.event_id == event_id))).scalars().all()
+    affordable = [
+        t.budget - t.spent
+        for t in teams
+        if t.captain_id is not None and ap.player_id != t.captain_id and len(t.players) < t.max_players
+    ]
+    if not affordable:
+        raise ValueError("No team has roster space left")
+    if amount > max(affordable):
+        raise ValueError(f"No team can afford this. Highest remaining budget: {max(affordable)}")
+
+    previous = ap.current_bid
+    ap.current_bid = amount
+    ap.current_bidder_id = None
+    await db.commit()
+    await db.refresh(ap)
+
+    redis = await get_redis()
+    await redis.rpush(_bid_history_key(event_id, ap.id), previous)
+    await _broadcast_bid(event_id, ap)
+    return ap
+
+
+async def _broadcast_bid(event_id: int, ap: AuctionPlayer, undo: bool = False):
+    msg = {
+        "type": "new_bid",
+        "event_id": event_id,
+        "auction_player_id": ap.id,
+        "captain_id": None,
+        "amount": ap.current_bid,
+        "current_bid": ap.current_bid,
+    }
+    if undo:
+        msg["undo"] = True
+    await manager.broadcast(event_id, msg)
 
 
 async def _event_brackets(event_id: int, db: AsyncSession):
@@ -700,27 +754,21 @@ async def undo_raise(event_id: int, auction_player_id: int, db: AsyncSession) ->
     if ap.current_bid <= ap.base_price:
         raise ValueError("Bid is already at base price")
 
-    prev = _previous_raise(ap.base_price, ap.current_bid, await _event_brackets(event_id, db))
-    if prev is None:
-        # Bid is off the step ladder (e.g. legacy data); fall back to base price.
-        prev = ap.base_price
-    ap.current_bid = prev
+    redis = await get_redis()
+    popped = await redis.rpop(_bid_history_key(event_id, ap.id))
+    if popped is not None:
+        prev = int(popped)
+    else:
+        # No recorded history (e.g. bid raised before this change): replay the step ladder.
+        prev = _previous_raise(ap.base_price, ap.current_bid, await _event_brackets(event_id, db))
+        if prev is None:
+            prev = ap.base_price
+    ap.current_bid = max(prev, ap.base_price)
     ap.current_bidder_id = None
     await db.commit()
     await db.refresh(ap)
 
-    await manager.broadcast(
-        event_id,
-        {
-            "type": "new_bid",
-            "event_id": event_id,
-            "auction_player_id": ap.id,
-            "captain_id": None,
-            "amount": ap.current_bid,
-            "current_bid": ap.current_bid,
-            "undo": True,
-        },
-    )
+    await _broadcast_bid(event_id, ap, undo=True)
     return ap
 
 

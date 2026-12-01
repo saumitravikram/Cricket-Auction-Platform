@@ -15,6 +15,7 @@ from app.schemas.auction import (
     AuctionEventOut,
     BidCreate,
     HammerRequest,
+    SetBidRequest,
     BidOut,
     NextPlayerRequest,
     TeamOut,
@@ -264,6 +265,30 @@ async def raise_bid(
 
     try:
         ap = await auction_service.raise_bid(event_id, active_player.id, db)
+        return AuctionPlayerOut.model_validate(ap)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/events/{event_id}/set-bid", response_model=AuctionPlayerOut)
+async def set_bid(
+    event_id: int,
+    payload: SetBidRequest,
+    current_user: User = Depends(require_role(ROLE_AUCTIONEER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Auctioneer sets the active player's bid to a typed amount."""
+    result = await db.execute(select(AuctionEvent).where(AuctionEvent.id == event_id))
+    event = result.scalar_one_or_none()
+    if not event or event.status != AuctionStatus.active:
+        raise HTTPException(status_code=400, detail="Auction is not active")
+
+    active_player = await _get_active_player(event_id, db)
+    if not active_player:
+        raise HTTPException(status_code=400, detail="No active player to bid on")
+
+    try:
+        ap = await auction_service.set_bid(event_id, active_player.id, payload.amount, db)
         return AuctionPlayerOut.model_validate(ap)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
