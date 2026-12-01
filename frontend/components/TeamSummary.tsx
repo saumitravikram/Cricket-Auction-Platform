@@ -1,6 +1,7 @@
 "use client";
 
 import { TeamState } from "@/store/auction";
+import TeamLogo from "@/components/TeamLogo";
 
 function isDark(hex: string) {
   const r = parseInt(hex.slice(1, 3), 16);
@@ -37,7 +38,8 @@ export default function TeamSummary({ teams, highlightCaptainId, teamRosters = {
             <summary className="list-none cursor-pointer">
               {/* Color header */}
               <div className="px-3 py-2" style={{ backgroundColor: color }}>
-                <p className="font-bold text-sm truncate" style={{ color: textColor }}>
+                <p className="font-bold text-sm truncate flex items-center gap-2" style={{ color: textColor }}>
+                  <TeamLogo name={team.name} logo={team.logo} color={color} size={22} />
                   {team.name}
                 </p>
                 <p className="text-xs" style={{ color: isDark(color) ? "rgba(255,255,255,0.6)" : "rgba(0,0,0,0.5)" }}>

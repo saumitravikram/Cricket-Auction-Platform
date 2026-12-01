@@ -292,6 +292,24 @@ async def undo_raise(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/events/{event_id}/hammer/undo", response_model=AuctionPlayerOut)
+async def undo_hammer(
+    event_id: int,
+    current_user: User = Depends(require_role(ROLE_AUCTIONEER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reverse the last hammer (wrong team picked) and reopen that player."""
+    result = await db.execute(select(AuctionEvent).where(AuctionEvent.id == event_id))
+    event = result.scalar_one_or_none()
+    if not event or event.status != AuctionStatus.active:
+        raise HTTPException(status_code=400, detail="Auction is not active")
+    try:
+        ap = await auction_service.undo_hammer(event_id, db)
+        return AuctionPlayerOut.model_validate(ap)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/events/{event_id}/hammer")
 async def hammer(
     event_id: int,

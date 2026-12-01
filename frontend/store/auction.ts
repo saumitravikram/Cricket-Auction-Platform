@@ -4,6 +4,7 @@ export interface TeamState {
   id: number;
   name: string;
   color: string;
+  logo?: string | null;
   captain_id: number | null;
   budget: number;
   spent: number;

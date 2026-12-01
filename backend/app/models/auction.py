@@ -69,6 +69,7 @@ class Team(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey("auction_events.id"))
     name: Mapped[str] = mapped_column(String(100))
     color: Mapped[str] = mapped_column(String(7), default="#3B82F6")  # hex color
+    logo: Mapped[str | None] = mapped_column(String(500), nullable=True)
     captain_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     budget: Mapped[int] = mapped_column(Integer, default=1000)
     spent: Mapped[int] = mapped_column(Integer, default=0)

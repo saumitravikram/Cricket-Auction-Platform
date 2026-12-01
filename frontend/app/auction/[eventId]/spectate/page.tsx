@@ -8,6 +8,7 @@ import PlayerStats, { PlayerProfile, toProfile } from "@/components/PlayerStats"
 import { useAuctionStore } from "@/store/auction";
 import { AuctionSocket } from "@/lib/ws";
 import brandLogo from "@/asset/Logo Png (3).png";
+import TeamLogo from "@/components/TeamLogo";
 
 interface CompletedSummary {
   highest_bid_player: { player_name: string; sold_price: number; team_name: string } | null;
@@ -161,6 +162,11 @@ export default function SpectatePage() {
           return [{ id: Date.now(), auction_player_id, captain_id, amount, time }, ...prev].slice(0, 20);
         });
       }
+      if (msg.type === "hammer_undone") {
+        setLastBidInfo(null);
+        syncState();
+      }
+      if (msg.type === "teams_updated") syncState();
       if (msg.type === "player_sold") {
         store.markPlayerSold(msg.auction_player_id as number, msg.sold_to_captain_id as number, msg.sold_price as number);
         syncState();
@@ -411,6 +417,14 @@ export default function SpectatePage() {
                   <p className={`text-5xl font-extrabold ${displayAP.status === "sold" ? "text-green-300" : "text-red-300"}`}>
                     {displayAP.status === "sold" ? "SOLD!" : "UNSOLD"}
                   </p>
+                  {displayAP.status === "sold" && (() => {
+                    const wt = store.teams.find((t) => t.captain_id === displayAP.current_bidder_id);
+                    return wt ? (
+                      <div className="flex justify-center mt-4">
+                        <TeamLogo name={wt.name} logo={wt.logo} color={wt.color} size={96} />
+                      </div>
+                    ) : null;
+                  })()}
                   <p className="text-sm text-gray-300 mt-3">
                     {displayAP.status === "sold"
                       ? `${playerNames[displayAP.player_id] || `Player #${displayAP.player_id}`} sold to ${getTeamName(displayAP.current_bidder_id as number)} for ₹${displayAP.current_bid}`
@@ -608,7 +622,10 @@ export default function SpectatePage() {
                 <details key={team.id} className="bg-gray-800 rounded-xl overflow-hidden group">
                   <summary className="cursor-pointer p-3 hover:bg-gray-750 transition-colors list-none">
                     <div className="flex justify-between items-center mb-2">
-                      <p className="font-semibold text-sm">{team.name}</p>
+                      <p className="font-semibold text-sm flex items-center gap-2">
+                        <TeamLogo name={team.name} logo={team.logo} color={team.color} size={26} />
+                        {team.name}
+                      </p>
                       <span className="text-xs text-gray-500">{team.player_count}/{team.max_players}</span>
                     </div>
                     <div className="w-full bg-gray-700 rounded-full h-1.5 mb-2">

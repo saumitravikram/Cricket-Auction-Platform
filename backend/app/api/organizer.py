@@ -23,6 +23,7 @@ from app.schemas.auction import (
 from app.schemas.user import UserOut
 from app.services import email_service
 from app.services.s3_service import upload_file
+from app.services.image_storage import save_image, ImageError, MAX_IMAGE_BYTES
 from app.core.queue import enqueue
 
 INVITE_TTL_SECONDS = 60 * 60 * 24 * 7
@@ -535,6 +536,59 @@ async def update_bid_increments(
     await db.commit()
     await db.refresh(event)
     return AuctionEventOut.model_validate(event)
+
+
+async def _get_team_for_organizer(event_id: int, team_id: int, organizer: User, db: AsyncSession):
+    event = await _get_event_for_organizer(event_id, organizer, db)
+    if event.status == AuctionStatus.completed:
+        raise HTTPException(status_code=400, detail="Event is completed")
+    res = await db.execute(select(Team).where(Team.id == team_id, Team.event_id == event_id))
+    team = res.scalar_one_or_none()
+    if not team:
+        raise HTTPException(status_code=404, detail="Team not found")
+    return team
+
+
+@router.post("/events/{event_id}/teams/{team_id}/logo", response_model=TeamOut)
+async def upload_team_logo(
+    event_id: int,
+    team_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_role(ROLE_ORGANIZER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Upload a team logo. Allowed any time before the event is completed."""
+    team = await _get_team_for_organizer(event_id, team_id, current_user, db)
+    content = await file.read(MAX_IMAGE_BYTES + 1)
+    try:
+        team.logo = await save_image(content, file.content_type, f"team-logos/{event_id}")
+    except ImageError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.commit()
+    await db.refresh(team)
+    await _broadcast_teams_changed(event_id, db)
+    return TeamOut.model_validate(team)
+
+
+@router.delete("/events/{event_id}/teams/{team_id}/logo", response_model=TeamOut)
+async def delete_team_logo(
+    event_id: int,
+    team_id: int,
+    current_user: User = Depends(require_role(ROLE_ORGANIZER)),
+    db: AsyncSession = Depends(get_db),
+):
+    team = await _get_team_for_organizer(event_id, team_id, current_user, db)
+    team.logo = None
+    await db.commit()
+    await db.refresh(team)
+    await _broadcast_teams_changed(event_id, db)
+    return TeamOut.model_validate(team)
+
+
+async def _broadcast_teams_changed(event_id: int, db: AsyncSession):
+    """Tell open auction screens to refresh team data (e.g. a new logo)."""
+    from app.ws.manager import manager
+    await manager.broadcast(event_id, {"type": "teams_updated", "event_id": event_id})
 
 
 @router.post("/events/{event_id}/logo", response_model=AuctionEventOut)

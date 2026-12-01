@@ -9,6 +9,7 @@ import AuctionPlayerCard from "@/components/AuctionPlayerCard";
 import TeamSummary from "@/components/TeamSummary";
 import { getMinBidStep, formatMoney, BidBracket } from "@/lib/bidSteps";
 import { PlayerProfile, toProfile } from "@/components/PlayerStats";
+import TeamLogo from "@/components/TeamLogo";
 
 export default function AuctioneerPage() {
   const router = useRouter();
@@ -118,6 +119,7 @@ export default function AuctioneerPage() {
         store.markPlayerSold(msg.auction_player_id as number, msg.sold_to_captain_id as number, msg.sold_price as number);
       if (msg.type === "player_unsold")
         store.markPlayerUnsold(msg.auction_player_id as number);
+      if (msg.type === "hammer_undone" || msg.type === "teams_updated") syncState();
       if (msg.type === "player_up")
         store.setActivePlayer(msg.auction_player_id as number, msg.base_price as number);
       if (msg.type === "auction_paused") setStatus("paused");
@@ -208,6 +210,16 @@ export default function AuctioneerPage() {
     } catch (e: any) {
       alert(e.response?.data?.detail || "Error");
       await syncState();
+    }
+  };
+
+  const undoHammer = async () => {
+    if (!confirm("Undo the last hammer? The player goes back up at the same bid so you can pick the right team.")) return;
+    try {
+      await api.post(`/auction/events/${eid}/hammer/undo`);
+      await syncState();
+    } catch (e: any) {
+      alert(e.response?.data?.detail || "Undo failed");
     }
   };
 
@@ -331,6 +343,15 @@ export default function AuctioneerPage() {
                       🔨 Hammer
                     </button>
                   )}
+                  {!displayActiveAP && soldPlayers.length + unsoldPlayers.length > 0 && (
+                    <button
+                      className="btn-secondary border-amber-500/40 text-amber-300"
+                      onClick={undoHammer}
+                      title="Wrong team picked? Reopen the last hammered player"
+                    >
+                      ↶ Undo last hammer
+                    </button>
+                  )}
                   {pendingPlayers.length === 0 && !displayActiveAP && (
                     <button className="btn-secondary border-red-500/30 text-red-400 hover:bg-red-500/10" onClick={finishAuction}>
                       🏁 Finish Auction
@@ -414,7 +435,10 @@ export default function AuctioneerPage() {
                               title={full ? "Roster full" : remaining < currentBid ? "Not enough budget" : ""}
                               onClick={() => confirmHammer(t.captain_id as number)}
                             >
-                              {t.name}
+                              <span className="flex items-center justify-center gap-2">
+                                <TeamLogo name={t.name} logo={t.logo} color={t.color} size={24} />
+                                {t.name}
+                              </span>
                               <span className="block text-[11px] text-gray-500">
                                 {full ? "Roster full" : `Left ₹${formatMoney(remaining)}`}
                               </span>

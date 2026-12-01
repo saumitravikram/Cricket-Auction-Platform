@@ -9,10 +9,13 @@ import { AuctionSocket } from "@/lib/ws";
 import AuctionPlayerCard from "@/components/AuctionPlayerCard";
 import { getMinBidStep, formatMoney } from "@/lib/bidSteps";
 import { PlayerProfile, toProfile } from "@/components/PlayerStats";
+import TeamLogo from "@/components/TeamLogo";
 
 interface TeamDetail {
   id: number;
   name: string;
+  color?: string;
+  logo?: string | null;
   budget: number;
   spent: number;
   max_players: number;
@@ -216,6 +219,7 @@ export default function CaptainPage() {
       if (msg.type === "player_unsold") {
         store.markPlayerUnsold(msg.auction_player_id as number);
       }
+      if (msg.type === "hammer_undone" || msg.type === "teams_updated") syncState();
       if (msg.type === "player_up") {
         store.setActivePlayer(msg.auction_player_id as number, msg.base_price as number);
         const basePrice = msg.base_price as number;
@@ -371,6 +375,7 @@ export default function CaptainPage() {
           </button>
           <div>
             <div className="flex items-center gap-3">
+              {myTeam && <TeamLogo name={myTeam.name} logo={myTeam.logo} color={myTeam.color} size={44} />}
               <h1 className="text-xl font-bold">{myTeam ? myTeam.name : "Captain View"}</h1>
               {store.status === "completed" && (
                 <span className="bg-green-500/20 text-green-400 text-xs font-semibold px-2 py-1 rounded">COMPLETED</span>
@@ -450,6 +455,14 @@ export default function CaptainPage() {
                   <p className={`text-lg font-bold ${iWonPlayer ? "text-green-300" : "text-amber-300"}`}>
                     {iWonPlayer ? "You got the player!" : activeAP.status === "sold" ? "Player Sold" : "Player Unsold"}
                   </p>
+                  {activeAP.status === "sold" && (() => {
+                    const wt = store.teams.find((t) => t.captain_id === activeAP.current_bidder_id);
+                    return wt ? (
+                      <div className="flex justify-center mt-3">
+                        <TeamLogo name={wt.name} logo={wt.logo} color={wt.color} size={56} />
+                      </div>
+                    ) : null;
+                  })()}
                   <p className="text-sm text-gray-300 mt-1">
                     {activeAP.status === "sold"
                       ? `Sold to ${getTeamName(activeAP.current_bidder_id as number)} for ₹${activeAP.current_bid}`
@@ -612,7 +625,10 @@ export default function CaptainPage() {
                     <details key={t.id} className="bg-gray-800 rounded-lg overflow-hidden group">
                       <summary className="list-none cursor-pointer px-3 py-2">
                         <div className="flex items-center justify-between">
-                          <p className="text-sm font-medium truncate">{t.name}</p>
+                          <p className="text-sm font-medium truncate flex items-center gap-2">
+                            <TeamLogo name={t.name} logo={t.logo} color={t.color} size={22} />
+                            {t.name}
+                          </p>
                           <span className="text-[10px] text-gray-500">{t.player_count}/{t.max_players}</span>
                         </div>
                         <div className="mt-1 flex items-center justify-between text-[10px]">

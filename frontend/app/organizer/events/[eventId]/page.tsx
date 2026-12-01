@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import api from "@/lib/api";
 import UserSearchInvite from "@/components/UserSearchInvite";
 import { BidBracket, DEFAULT_BRACKETS, LAKH, formatMoney } from "@/lib/bidSteps";
+import TeamLogo from "@/components/TeamLogo";
 
 interface User {
   id: number;
@@ -28,6 +29,7 @@ interface Team {
   id: number;
   name: string;
   color: string;
+  logo?: string | null;
   captain_id: number | null;
   budget: number;
   max_players: number;
@@ -166,6 +168,9 @@ function TeamsTab({
   onAssignCaptain,
   onUpdateTeam,
   onDeleteTeam,
+  onUploadLogo,
+  onRemoveLogo,
+  logoEditable,
   editable,
 }: {
   eventId: number;
@@ -177,6 +182,9 @@ function TeamsTab({
   onAssignCaptain: (teamId: number, captainId: string) => void;
   onUpdateTeam: (teamId: number, data: { name?: string; color?: string }) => void;
   onDeleteTeam: (teamId: number) => void;
+  onUploadLogo: (teamId: number, file: File) => void;
+  onRemoveLogo: (teamId: number) => void;
+  logoEditable: boolean;
   editable: boolean;
 }) {
   const [showForm, setShowForm] = useState(editable && teams.length === 0);
@@ -242,11 +250,44 @@ function TeamsTab({
                       </div>
                     </div>
                   ) : (
-                    <div>
+                    <div className="flex items-center gap-3">
+                      <div className="relative group/logo">
+                        <TeamLogo name={team.name} logo={team.logo} color={team.color} size={48} />
+                        {logoEditable && (
+                          <label
+                            className="absolute inset-0 rounded-full bg-black/60 text-white text-[10px] font-semibold flex items-center justify-center opacity-0 group-hover/logo:opacity-100 cursor-pointer transition-opacity"
+                            title="Upload team logo"
+                          >
+                            {team.logo ? "Change" : "Upload"}
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) onUploadLogo(team.id, f);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                      <div>
                       <h3 className="font-bold text-lg" style={{ color: textColor }}>{team.name}</h3>
                       <p className="text-xs mt-0.5" style={{ color: subtextColor }}>
                         Budget: {team.budget.toLocaleString()} · Max {team.max_players} players
                       </p>
+                      {logoEditable && team.logo && (
+                        <button
+                          type="button"
+                          className="text-[11px] underline mt-0.5"
+                          style={{ color: subtextColor }}
+                          onClick={() => onRemoveLogo(team.id)}
+                        >
+                          Remove logo
+                        </button>
+                      )}
+                      </div>
                     </div>
                   )}
                   <div className="flex items-center gap-2">
@@ -746,6 +787,30 @@ export default function OrganizerEventDetailPage() {
     }
   };
 
+  const uploadTeamLogo = async (teamId: number, file: File) => {
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      await api.post(`/organizer/events/${eid}/teams/${teamId}/logo`, fd);
+      await fetchAll();
+      showToast("ok", "Team logo updated");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      showToast("err", msg || "Failed to upload logo");
+    }
+  };
+
+  const removeTeamLogo = async (teamId: number) => {
+    try {
+      await api.delete(`/organizer/events/${eid}/teams/${teamId}/logo`);
+      await fetchAll();
+      showToast("ok", "Team logo removed");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      showToast("err", msg || "Failed to remove logo");
+    }
+  };
+
   const deleteTeam = async (teamId: number) => {
     try {
       await api.delete(`/organizer/events/${eid}/teams/${teamId}`);
@@ -1032,6 +1097,9 @@ export default function OrganizerEventDetailPage() {
                 onAssignCaptain={assignCaptain}
                 onUpdateTeam={updateTeam}
                 onDeleteTeam={deleteTeam}
+                onUploadLogo={uploadTeamLogo}
+                onRemoveLogo={removeTeamLogo}
+                logoEditable={event?.status !== "completed"}
                 editable={isDraft}
               />
             )}

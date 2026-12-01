@@ -74,6 +74,7 @@ class TeamOut(BaseModel):
     event_id: int
     name: str
     color: str
+    logo: Optional[str] = None
     captain_id: Optional[int]
     budget: int
     spent: int

@@ -23,6 +23,7 @@ from app.core.queue import enqueue
 
 TIMER_KEY = "auction:{event_id}:timer"
 ACTIVE_PLAYER_KEY = "auction:{event_id}:active_player"
+LAST_HAMMERED_KEY = "auction:{event_id}:last_hammered"
 TIMER_SECONDS = 180
 
 # Track running timer tasks per event (local to this worker)
@@ -77,6 +78,8 @@ async def get_auction_state(event_id: int, db: AsyncSession) -> dict:
             {
                 "id": t.id,
                 "name": t.name,
+                "color": t.color,
+                "logo": t.logo,
                 "captain_id": t.captain_id,
                 "budget": t.budget,
                 "spent": t.spent,
@@ -832,4 +835,69 @@ async def hammer_player(
         )
 
     await db.refresh(ap)
+    await redis.set(LAST_HAMMERED_KEY.format(event_id=event_id), ap.id)
+    return ap
+
+
+async def undo_hammer(event_id: int, db: AsyncSession) -> AuctionPlayer:
+    """Reopen the most recently hammered player at the same bid, reversing the sale.
+
+    Only allowed while no other player is up, so the auctioneer can re-hammer
+    to the correct team (or raise / undo raise first).
+    """
+    redis = await get_redis()
+    if await redis.get(_active_key(event_id)):
+        raise ValueError("A player is up for bidding. Undo hammer only works right after a hammer, before the next player")
+    last_id = await redis.get(LAST_HAMMERED_KEY.format(event_id=event_id))
+    if not last_id:
+        raise ValueError("Nothing to undo")
+
+    res = await db.execute(
+        select(AuctionPlayer).where(AuctionPlayer.id == int(last_id), AuctionPlayer.event_id == event_id)
+    )
+    ap = res.scalar_one_or_none()
+    if not ap or ap.status not in (PlayerAuctionStatus.sold, PlayerAuctionStatus.unsold):
+        await redis.delete(LAST_HAMMERED_KEY.format(event_id=event_id))
+        raise ValueError("Nothing to undo")
+
+    if ap.status == PlayerAuctionStatus.sold and ap.current_bidder_id:
+        team_res = await db.execute(
+            select(Team).where(Team.event_id == event_id, Team.captain_id == ap.current_bidder_id)
+        )
+        team = team_res.scalar_one_or_none()
+        if team:
+            tp_res = await db.execute(
+                select(TeamPlayer).where(TeamPlayer.team_id == team.id, TeamPlayer.player_id == ap.player_id)
+            )
+            for tp in tp_res.scalars().all():
+                await db.delete(tp)
+            team.spent = max(0, team.spent - ap.current_bid)
+        # drop the winning-bid record written at hammer
+        bid_res = await db.execute(
+            select(Bid)
+            .where(Bid.auction_player_id == ap.id, Bid.captain_id == ap.current_bidder_id)
+            .order_by(Bid.id.desc())
+            .limit(1)
+        )
+        last_bid = bid_res.scalar_one_or_none()
+        if last_bid:
+            await db.delete(last_bid)
+
+    ap.status = PlayerAuctionStatus.active
+    ap.current_bidder_id = None
+    await db.commit()
+    await db.refresh(ap)
+
+    await redis.set(_active_key(event_id), ap.id)
+    await redis.delete(LAST_HAMMERED_KEY.format(event_id=event_id))
+    await manager.broadcast(
+        event_id,
+        {
+            "type": "hammer_undone",
+            "event_id": event_id,
+            "auction_player_id": ap.id,
+            "player_id": ap.player_id,
+            "current_bid": ap.current_bid,
+        },
+    )
     return ap
