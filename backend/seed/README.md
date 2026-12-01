@@ -12,8 +12,8 @@ One row per player. Delete the two `Example ...` rows before importing.
 | `runs_scored` | no | Whole number, blank = 0 | `1250` |
 | `wickets_taken` | no | Whole number, blank = 0 | `12` |
 | `photo_file` | no | File name of the player's photo, saved in the **same folder as the CSV** (jpg/jpeg/png/webp). Blank = initial shown instead | `rahul.jpg` |
-| `email` | no | Login email. Blank = `<phone>@<domain>` (domain chosen at import, e.g. `wpl.invalid`) | |
-| `password` | no | Login password. Blank = the phone number | |
+| `email` | no | Login email. Blank = `<phone>@<domain>` (default domain `wpl.example`: reserved, never delivers mail, but valid for login. Change with `--domain`) | |
+| `password` | no | Login password, at least 6 characters. Blank = the phone number. Only set when the player is first created | |
 
 ## Tips
 
@@ -29,3 +29,33 @@ One row per player. Delete the two `Example ...` rows before importing.
       rahul.jpg          <- photos sit next to the CSV
       neha.png
       ...
+
+## Running the import
+
+From the repo root, with the app running (`docker compose up -d`):
+
+    # 1. Check the file. Writes nothing, lists every problem row with its line number
+    docker compose exec backend python import_players.py --dry-run
+
+    # 2. Import (create new players, update existing ones matched by phone)
+    docker compose exec backend python import_players.py
+
+    # Or import AND add everyone to an event as pending players (event id is in the URL, e.g. /organizer/events/7)
+    docker compose exec backend python import_players.py --event-id 7
+
+Options:
+
+| Option | Effect |
+|---|---|
+| `--csv seed/other.csv` | Use a different file (default `seed/players.csv`) |
+| `--domain mywpl.example` | Email domain for rows without an email (default `wpl.example`) |
+| `--event-id N` | Also add the players to event N at its base price (skips players already in it) |
+| `--reset-passwords` | Also reset existing players' passwords to the CSV value / phone |
+| `--replace-photos` | Also replace photos of players who already have one (by default a photo is only added when the player has none) |
+| `--dry-run` | Validate and report only |
+
+Safe to re-run: it matches players by phone, so fixing a row and running again updates that player.
+Rows that fail validation are skipped and listed; the rest are imported. Exit code is 1 if any row was skipped.
+
+Players log in with email `<phone>@wpl.example` and password = their phone number (unless the row sets them).
+
